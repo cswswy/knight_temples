@@ -1,0 +1,256 @@
+version: '3.8'
+
+services:
+  # PostgreSQL 数据库
+  postgres:
+    image: postgres:15-alpine
+    container_name: android-root-platform-postgres
+    environment:
+      POSTGRES_DB: android_root_platform
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - android-platform-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis 缓存
+  redis:
+    image: redis:7-alpine
+    container_name: android-root-platform-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - android-platform-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # 统一连接管理器 (核心服务)
+  unified-connection-manager:
+    build:
+      context: ./backend
+      dockerfile: ../deployments/docker/unified-connection-manager/Dockerfile
+    container_name: android-unified-connection-manager
+    ports:
+      - "8080:8080"  # 统一WebSocket连接端口
+      - "8081:8081"  # 管理API端口
+    environment:
+      - GO_ENV=development
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/android_root_platform?sslmode=disable
+      - REDIS_URL=redis://redis:6379/0
+      - LOG_LEVEL=debug
+      - WEBSOCKET_PORT=8080
+      - API_PORT=8081
+      - ANDROID_DISCOVERY_ENABLED=true
+    volumes:
+      - ./backend:/app
+      - android_device_data:/var/android-devices
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - android-platform-network
+    restart: unless-stopped
+
+  # API网关
+  gateway:
+    build:
+      context: ./backend
+      dockerfile: ../deployments/docker/gateway/Dockerfile
+    container_name: android-api-gateway
+    ports:
+      - "8000:8000"  # HTTP API端口
+      - "8443:8443"  # HTTPS API端口
+    environment:
+      - GO_ENV=development
+      - GATEWAY_PORT=8000
+      - GATEWAY_HTTPS_PORT=8443
+      - UNIFIED_CONNECTION_MANAGER_URL=http://unified-connection-manager:8081
+      - CORS_ORIGINS=http://localhost:3000,https://localhost:3000
+      - JWT_SECRET=android-root-platform-jwt-secret-dev
+    volumes:
+      - ./backend:/app
+      - ./deployments/nginx:/etc/nginx/templates
+    depends_on:
+      - unified-connection-manager
+    networks:
+      - android-platform-network
+    restart: unless-stopped
+
+  # Android设备管理服务
+  android-device-manager:
+    build:
+      context: ./backend
+      dockerfile: ../deployments/docker/android-device-manager/Dockerfile
+    container_name: android-device-manager
+    ports:
+      - "8082:8082"
+    environment:
+      - GO_ENV=development
+      - SERVICE_PORT=8082
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/android_root_platform?sslmode=disable
+      - REDIS_URL=redis://redis:6379/1
+      - ADB_SERVER_HOST=host.docker.internal
+      - ADB_SERVER_PORT=5037
+      - ROOT_DETECTION_ENABLED=true
+    volumes:
+      - ./backend:/app
+      - /dev/bus/usb:/dev/bus/usb  # USB设备访问
+      - android_device_data:/var/android-devices
+    privileged: true  # 需要特权访问USB设备
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - android-platform-network
+    restart: unless-stopped
+
+  # scrcpy视频流服务
+  scrcpy-video-stream:
+    build:
+      context: ./backend
+      dockerfile: ../deployments/docker/scrcpy-video-stream/Dockerfile
+    container_name: android-scrcpy-video-stream
+    ports:
+      - "8083:8083"
+    environment:
+      - GO_ENV=development
+      - SERVICE_PORT=8083
+      - VIDEO_CODEC=H264
+      - VIDEO_BITRATE=8000000
+      - VIDEO_FPS=30
+      - SCRCPY_SERVER_PATH=/app/assets/scrcpy-server
+      - WEBRTC_STUN_SERVERS=stun:stun.l.google.com:19302
+    volumes:
+      - ./backend:/app
+      - ./backend/assets/scrcpy-server:/app/assets/scrcpy-server
+      - android_device_data:/var/android-devices
+    depends_on:
+      - unified-connection-manager
+    networks:
+      - android-platform-network
+    restart: unless-stopped
+
+  # uiautomator2 UI解析服务
+  uiautomator2-ui-parser:
+    build:
+      context: ./backend
+      dockerfile: ../deployments/docker/uiautomator2-ui-parser/Dockerfile
+    container_name: android-uiautomator2-ui-parser
+    ports:
+      - "8084:8084"
+    environment:
+      - GO_ENV=development
+      - SERVICE_PORT=8084
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/android_root_platform?sslmode=disable
+      - REDIS_URL=redis://redis:6379/2
+      - UIAUTOMATOR2_APK_PATH=/app/assets/uiautomator2-apks
+      - UI_TREE_CACHE_TTL=30s
+    volumes:
+      - ./backend:/app
+      - ./backend/assets/uiautomator2-apks:/app/assets/uiautomator2-apks
+      - android_device_data:/var/android-devices
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - android-platform-network
+    restart: unless-stopped
+
+  # React前端开发服务器
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../deployments/docker/frontend/Dockerfile
+      target: development
+    container_name: android-frontend-dev
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - REACT_APP_API_BASE_URL=http://localhost:8000
+      - REACT_APP_WS_BASE_URL=ws://localhost:8080
+      - REACT_APP_WEBRTC_STUN_SERVERS=stun:stun.l.google.com:19302
+      - FAST_REFRESH=true
+      - GENERATE_SOURCEMAP=true
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - gateway
+    networks:
+      - android-platform-network
+    restart: unless-stopped
+
+  # Prometheus监控
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: android-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deployments/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+      - '--storage.tsdb.retention.time=200h'
+      - '--web.enable-lifecycle'
+    networks:
+      - android-platform-network
+    restart: unless-stopped
+
+  # Grafana可视化
+  grafana:
+    image: grafana/grafana:latest
+    container_name: android-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deployments/monitoring/grafana-dashboards:/var/lib/grafana/dashboards
+    depends_on:
+      - prometheus
+    networks:
+      - android-platform-network
+    restart: unless-stopped
+
+networks:
+  android-platform-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  android_device_data:
+    driver: local

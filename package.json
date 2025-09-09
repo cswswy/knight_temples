@@ -1,0 +1,105 @@
+{
+  "name": "android-root-ui-platform",
+  "version": "1.0.0",
+  "description": "Android Root设备UI分析平台 - 基于统一WebSocket连接架构和双协议通信的移动端UI自动化分析系统",
+  "private": true,
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "setup": "make setup",
+    "dev": "make dev",
+    "build": "make build",
+    "test": "make test",
+    "lint": "make lint",
+    "lint:fix": "make lint-fix",
+    "format": "make format",
+    "clean": "make clean",
+    "deploy": "make deploy-dev",
+    "docker:build": "make docker-build-all",
+    "k8s:deploy": "make k8s-deploy",
+    "android:list": "make android-list",
+    "quick-start": "make quick-start"
+  },
+  "keywords": [
+    "android",
+    "root",
+    "ui-automation",
+    "scrcpy",
+    "uiautomator2",
+    "websocket",
+    "webrtc",
+    "react",
+    "typescript",
+    "golang",
+    "kubernetes"
+  ],
+  "author": "Android Root UI Platform Team",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^18.0.0",
+    "@commitlint/config-conventional": "^18.0.0",
+    "husky": "^8.0.3",
+    "lint-staged": "^15.0.0"
+  },
+  "lint-staged": {
+    "**/*.{js,jsx,ts,tsx}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "**/*.{css,scss,less}": [
+      "stylelint --fix",
+      "prettier --write"
+    ],
+    "**/*.{md,json,yaml,yml}": [
+      "prettier --write"
+    ]
+  },
+  "husky": {
+    "hooks": {
+      "pre-commit": "lint-staged",
+      "commit-msg": "commitlint -E HUSKY_GIT_PARAMS"
+    }
+  },
+  "commitlint": {
+    "extends": [
+      "@commitlint/config-conventional"
+    ],
+    "rules": {
+      "type-enum": [
+        2,
+        "always",
+        [
+          "feat",
+          "fix",
+          "docs",
+          "style",
+          "refactor",
+          "perf",
+          "test",
+          "chore",
+          "revert",
+          "android",
+          "webrtc",
+          "websocket"
+        ]
+      ],
+      "subject-case": [
+        0,
+        "never"
+      ]
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/your-org/android-root-ui-platform.git"
+  },
+  "bugs": {
+    "url": "https://github.com/your-org/android-root-ui-platform/issues"
+  },
+  "homepage": "https://github.com/your-org/android-root-ui-platform#readme"
+}
